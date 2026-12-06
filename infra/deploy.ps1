@@ -10,7 +10,7 @@
     (-ExecutionPolicy Bypass applies to this one run only; it doesn't change your machine's settings.)
 
     It's safe to run again: every step checks what already exists. Steps:
-      1. Check you're signed in and confirm the subscription.
+      1. Check you're signed in, that the subscription is active, and confirm it.
       2. Deploy the infrastructure without the API (Bicep, pass 1).
       3. Give the API's managed identity its own database user.
       4. Build the API image with dotnet publish and push it to the registry.
@@ -48,7 +48,19 @@ function Step([string]$text) { Write-Host "`n== $text" -ForegroundColor Cyan }
 
 # --- 1. Who and where -------------------------------------------------------------------------------------------
 Step 'Checking your Azure sign-in'
-$account = Invoke-Az account show --query '{name:name, id:id, user:user.name}' -o json | ConvertFrom-Json
+$account = Invoke-Az account show --query '{name:name, id:id, user:user.name, state:state}' -o json | ConvertFrom-Json
+
+# A Free Trial is disabled when its credit or 30 days run out (or a spending limit is reached); Azure then refuses to
+# create anything, with errors that don't say why. Stop here with a clear message instead.
+switch ($account.state) {
+    'Enabled' { }
+    'Warned' { Write-Warning "Subscription '$($account.name)' is in the Warned state: it will be disabled soon. Check it in the Azure portal under Subscriptions." }
+    default {
+        throw "Subscription '$($account.name)' is '$($account.state)', so nothing can be deployed to it. " +
+              'If it was a Free Trial, upgrade it to pay-as-you-go in the Azure portal (Subscriptions > your subscription), or pick another one with az account set.'
+    }
+}
+
 $deployerId = Invoke-Az ad signed-in-user show --query id -o tsv
 $deployerLogin = Invoke-Az ad signed-in-user show --query userPrincipalName -o tsv
 Write-Host "Subscription: $($account.name) ($($account.id))"
